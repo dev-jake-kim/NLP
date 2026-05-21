@@ -1,0 +1,25 @@
+# 수집 데이터 (용량 크고 재생성 가능)
+data/
+
+# 학교 계정 정보
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# IDE
+.vscode/
+.idea/
+
+# Playwright 브라우저 캐시
+.playwright/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 로그 파일
+*.out
+*.log
