@@ -28,9 +28,11 @@ flowchart TD
 
     M --> N[("Parsed Layer\ndata/parsed/\n  pages.jsonl\n  boards.jsonl\n  pdfs.jsonl")]
 
-    N -->|pipeline.py enrich| O["Enricher\nOllama EXAONE-4.0-32B\n주제분류 + 핵심추출 + QA생성"]
-    O --> P[("Knowledge Layer\ndata/knowledge/\n  enriched.jsonl")]
-    P -->|다음 단계| Q["RAG 인덱싱\n(ChromaDB / FAISS)"]
+    N -->|pipeline.py enrich| O["Chunker\n단락 단위 분할\n최대 1500자"]
+    O --> P["ThreadPoolExecutor\n8 workers\n병렬 HTTP 요청"]
+    P --> Q["vllm 서버\nEXAONE-Deep-32B\ncontinuous batching"]
+    Q --> R[("Knowledge Layer\ndata/knowledge/\n  enriched.jsonl")]
+    R -->|다음 단계| S["RAG 인덱싱\n(ChromaDB / FAISS)"]
 ```
 
 ---
@@ -39,16 +41,18 @@ flowchart TD
 
 | 명령 | 설명 |
 |---|---|
+| `bash start_vllm.sh` | vllm 서버 시작 (별도 터미널) |
+| `pkill -f "vllm serve"` | vllm 서버 종료 |
 | `python pipeline.py crawl` | 메인 사이트 BFS 크롤링 (raw/ 저장) |
 | `python pipeline.py crawl --add-url <URL>` | 특정 URL만 수집 |
 | `python pipeline.py crawl --add-pdf <파일>` | 로컬 PDF 추가 (parsed/ 직행) |
 | `python pipeline.py crawl --login` | 포털 로그인 후 크롤링 |
 | `python pipeline.py parse` | raw/ → parsed/ JSONL 변환 |
-| `python pipeline.py enrich` | parsed/ → knowledge/ LLM 가공 |
-| `python pipeline.py enrich --model <태그>` | Ollama 모델 지정 (기본: exaone4.0:32b) |
-| `python pipeline.py enrich --limit 10` | 10개만 처리 (테스트용) |
+| `python pipeline.py enrich` | parsed/ → knowledge/ LLM 가공 (vllm 기본) |
+| `python pipeline.py enrich --backend ollama` | Ollama 백엔드로 실행 |
+| `python pipeline.py enrich --limit 10` | 10개 청크만 처리 (테스트용) |
 | `python pipeline.py inspect --stage raw` | raw 파일 목록 + 샘플 미리보기 |
-| `python pipeline.py inspect --stage parsed` | parsed 레코드 샘플 5개 + 통계 |
+| `python pipeline.py inspect --stage parsed` | parsed 레코드 샘플 5개 |
 | `python pipeline.py inspect --stage knowledge` | knowledge 레코드 샘플 5개 |
 | `python pipeline.py stats` | 전체 현황 테이블 출력 |
 
@@ -66,7 +70,7 @@ data/
 │   ├── boards.jsonl   # 게시판 게시글
 │   └── pdfs.jsonl     # PDF 문서
 ├── knowledge/     # Stage 3 출력
-│   ├── enriched.jsonl # LLM 가공 결과
+│   ├── enriched.jsonl # LLM 가공 결과 (청크 단위)
 │   └── errors.log     # 가공 실패 기록
 └── errors.log     # 수집/파싱 오류 기록
 ```
@@ -92,6 +96,8 @@ data/
 
 ## Knowledge 레코드 형식 (Stage 3 출력)
 
+레코드 하나는 원본 문서의 청크 하나에 대응한다 (`chunk_index` / `chunk_total`로 추적).
+
 ```json
 {
   "url_hash": "3f8a1b2c4d5e6f7a",
@@ -99,6 +105,8 @@ data/
   "title": "수강신청 안내",
   "source_type": "page",
   "fetched_at": "2026-05-19T10:30:00",
+  "chunk_index": 0,
+  "chunk_total": 3,
   "topic": "수강신청",
   "key_facts": [
     {"key": "신청기간", "value": "2026-08-19~08-23"},

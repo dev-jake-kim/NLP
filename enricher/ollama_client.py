@@ -22,7 +22,7 @@ class VllmClient:
         base_url: str = "http://localhost:8000",
         model: str = "LGAI-EXAONE/EXAONE-Deep-32B",
         timeout: int = 300,
-        num_workers: int = 8,
+        num_workers: int = 16,
     ):
         self.base_url = base_url.rstrip("/")
         self.model = model

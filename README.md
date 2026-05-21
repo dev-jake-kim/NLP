@@ -65,7 +65,7 @@ python pipeline.py crawl --add-url https://library.cnu.ac.kr/ https://dorm.cnu.a
 # 로컬 PDF 파일 추가 (parsed/pdfs.jsonl로 직행)
 python pipeline.py crawl --add-pdf ./학칙.pdf ./장학안내.pdf
 
-#폴더 전체 변환
+# 폴더 전체 변환
 python pipeline.py crawl --add-pdf data/hwp2pdf/
 ```
 
@@ -93,28 +93,56 @@ python pipeline.py parse
 
 ### Stage 3: LLM 지식 가공
 
-Stage 2 결과(`data/parsed/`)를 Ollama LLM으로 가공하여 지식 레이어를 만든다.
+Stage 2 결과(`data/parsed/`)를 vllm 서버의 EXAONE-Deep-32B로 가공하여 지식 레이어를 만든다.  
+텍스트는 청크 단위(최대 1500자)로 분할되어 8개 스레드가 병렬 처리한다.
+
+#### vllm 서버 시작 (별도 터미널)
 
 ```bash
-# Ollama 서버 확인 및 모델 준비
-ollama list
-ollama pull hf.co/LGAI-EXAONE/EXAONE-4.5-33B-GGUF:BF16
+bash start_vllm.sh
+```
 
-# 10개만 테스트
+서버가 준비되면 `Application startup complete.` 로그가 출력된다.  
+로그 파일: `vllm.log`
+
+#### vllm 서버 종료
+
+```bash
+# 방법 1: start_vllm.sh를 실행한 터미널에서
+Ctrl+C
+
+# 방법 2: 백그라운드 실행 중일 때
+pkill -f "vllm serve"
+
+# 방법 3: 포트로 프로세스 찾아서 종료
+kill $(lsof -t -i:8000)
+```
+
+종료 시 `[YYYY-MM-DD HH:MM:SS] vllm 서버 종료됨` 로그가 `vllm.log`에 기록된다.
+
+#### enrich 실행
+
+```bash
+# 10개만 테스트 (vllm 기본)
 python pipeline.py enrich --limit 10
 
-# 전체 처리 (재실행 안전 — 이미 처리한 건 건너뜀)
+# 전체 처리 (재실행 안전 — 이미 처리한 청크는 건너뜀)
 python pipeline.py enrich
 
-# 모델 바꾸고 싶으면
-python pipeline.py enrich --model qwen3.5:72b
+# Ollama 백엔드로 전환
+python pipeline.py enrich --backend ollama
+
+# 특정 서버/모델 지정
+python pipeline.py enrich --ollama-url http://localhost:11434 --model exaone-deep:32b
 ```
 
 **출력 파일:**
 | 파일 | 내용 |
 |---|---|
-| `data/knowledge/enriched.jsonl` | 주제분류 + 핵심정보 + 예상질문 + QA쌍 |
+| `data/knowledge/enriched.jsonl` | 주제분류 + 핵심정보 + 예상질문 + QA쌍 (청크 단위) |
 | `data/knowledge/errors.log` | 가공 실패 레코드 |
+
+> API 사용법은 [`vllm_api.md`](vllm_api.md) 참고.
 
 ---
 
@@ -163,27 +191,30 @@ python reset.py --all -y
 
 ```
 NLP/
-├── pipeline.py       # 메인 실행 파일
-├── reset.py          # 데이터 초기화
+├── pipeline.py        # 메인 실행 파일
+├── reset.py           # 데이터 초기화
+├── start_vllm.sh      # vllm 서버 시작 스크립트
 ├── requirements.txt
-├── pipeline.md       # Mermaid 파이프라인 시각화
+├── pipeline.md        # Mermaid 파이프라인 시각화
+├── vllm_api.md        # vllm API 사용 가이드
 ├── crawler/
-│   ├── fetcher.py    # HTTP 요청 (*.cnu.ac.kr 전체 허용)
-│   ├── login.py      # Playwright 포털 로그인
-│   ├── parser.py     # HTML 본문/표/첨부파일 추출
-│   ├── pdf_handler.py# PDF 텍스트 추출 (pdfplumber)
-│   └── store.py      # 파일 저장 + 중복 방지
+│   ├── fetcher.py     # HTTP 요청 (*.cnu.ac.kr 전체 허용)
+│   ├── login.py       # Playwright 포털 로그인
+│   ├── parser.py      # HTML 본문/표/첨부파일 추출
+│   ├── pdf_handler.py # PDF 텍스트 추출 (pdfplumber)
+│   └── store.py       # 파일 저장 + 중복 방지
 ├── enricher/
-│   ├── ollama_client.py  # Ollama REST API 래퍼
+│   ├── ollama_client.py  # VllmClient / OllamaClient / OllamaPool
+│   ├── chunker.py        # 텍스트 청킹 (최대 1500자, 단락 우선)
 │   ├── prompts.py        # 한국어 프롬프트 템플릿
-│   └── enricher.py       # parsed → knowledge 가공 로직
+│   └── enricher.py       # parsed → knowledge 가공 (ThreadPoolExecutor)
 └── data/
-    ├── raw/          # 원본 HTML + {hash}.json 메타
-    ├── raw_pdf/      # 원본 PDF + {hash}.json 메타
-    ├── raw_hwp/      # 원본 HWP (텍스트 미추출, PDF로 변환 후 --add-pdf)
-    ├── parsed/       # JSONL 텍스트 데이터
-    ├── knowledge/    # Stage 3 LLM 가공 결과
-    └── errors.log    # 수집/파싱 오류 기록
+    ├── raw/           # 원본 HTML + {hash}.json 메타
+    ├── raw_pdf/       # 원본 PDF + {hash}.json 메타
+    ├── raw_hwp/       # 원본 HWP (텍스트 미추출, PDF로 변환 후 --add-pdf)
+    ├── parsed/        # JSONL 텍스트 데이터
+    ├── knowledge/     # Stage 3 LLM 가공 결과
+    └── errors.log     # 수집/파싱 오류 기록
 ```
 
 ---
@@ -237,3 +268,8 @@ conda install -c conda-forge alsa-lib
 ```bash
 python pipeline.py crawl --add-url https://cem.cnu.ac.kr --max-pages 100
 ```
+
+**vllm 서버에 연결할 수 없음**
+- `bash start_vllm.sh` 실행 후 `Application startup complete.` 메시지 확인
+- `curl http://localhost:8000/v1/models` 로 서버 상태 확인
+- `vllm.log` 에서 오류 내용 확인
