@@ -14,7 +14,7 @@ from .prompts import enrich_prompt, TOPIC_LIST
 
 console = Console()
 
-_REQUIRED_KEYS = {"topic", "key_facts", "expected_questions", "qa_pairs", "clean_text"}
+_REQUIRED_KEYS = {"topic", "key_facts", "expected_questions", "clean_text"}
 
 
 def _load_parsed(parsed_dir: Path) -> list[dict]:
@@ -58,7 +58,7 @@ def _sanitize(llm_output: dict) -> dict:
         "topic": topic,
         "key_facts": llm_output.get("key_facts") or [],
         "expected_questions": llm_output.get("expected_questions") or [],
-        "qa_pairs": llm_output.get("qa_pairs") or [],
+        "qa_pairs": [],
         "clean_text": llm_output.get("clean_text") or "",
     }
 

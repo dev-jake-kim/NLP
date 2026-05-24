@@ -44,14 +44,20 @@ class VllmClient:
             "max_tokens": 2048,
             "temperature": 0.1,
         }
-        resp = requests.post(
-            f"{self.base_url}/v1/chat/completions",
-            json=payload,
-            timeout=self.timeout,
-        )
-        resp.raise_for_status()
-        raw = resp.json()["choices"][0]["message"]["content"]
-        return json.loads(raw)
+        last_exc: Exception = RuntimeError("unreachable")
+        for _ in range(3):
+            resp = requests.post(
+                f"{self.base_url}/v1/chat/completions",
+                json=payload,
+                timeout=self.timeout,
+            )
+            resp.raise_for_status()
+            raw = resp.json()["choices"][0]["message"]["content"]
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError as e:
+                last_exc = e
+        raise last_exc
 
 
 class OllamaClient:
@@ -83,14 +89,20 @@ class OllamaClient:
             "format": "json",
             "stream": False,
         }
-        resp = requests.post(
-            f"{self.base_url}/api/generate",
-            json=payload,
-            timeout=self.timeout,
-        )
-        resp.raise_for_status()
-        raw = resp.json()["response"]
-        return json.loads(raw)
+        last_exc: Exception = RuntimeError("unreachable")
+        for _ in range(3):
+            resp = requests.post(
+                f"{self.base_url}/api/generate",
+                json=payload,
+                timeout=self.timeout,
+            )
+            resp.raise_for_status()
+            raw = resp.json()["response"]
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError as e:
+                last_exc = e
+        raise last_exc
 
 
 class OllamaPool:

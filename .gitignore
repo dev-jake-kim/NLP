@@ -23,3 +23,9 @@ Thumbs.db
 # 로그 파일
 *.out
 *.log
+
+# 평가 데이터 출력물
+eval/output/
+
+# OMC
+.omc/
