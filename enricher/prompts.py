@@ -24,8 +24,7 @@ _SYSTEM = """\
 {{
   "topic": "위 목록 중 가장 적합한 하나",
   "key_facts": [{{"key": "항목명", "value": "값"}}],
-  "expected_questions": ["학생이 물어볼 질문 3~5개"],
-  "clean_text": "불필요한 반복/메뉴/네비게이션 제거 후 핵심 내용만 남긴 정제 본문"
+  "expected_questions": ["학생이 물어볼 질문 3~5개"]
 }}
 
 [규칙]
@@ -101,8 +100,7 @@ _SYSTEM_C = """\
   "has_content": true 또는 false,
   "topic": "위 목록 중 가장 적합한 하나",
   "key_facts": [{{"key": "항목명", "value": "값"}}],
-  "expected_questions": ["학생이 물어볼 질문 3~5개"],
-  "clean_text": "불필요한 반복/메뉴/네비게이션 제거 후 핵심 내용만 남긴 정제 본문"
+  "expected_questions": ["학생이 물어볼 질문 3~5개"]
 }}
 
 [규칙]

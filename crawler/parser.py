@@ -2,12 +2,12 @@ import re
 from datetime import datetime
 from urllib.parse import urljoin
 
+import trafilatura
 from bs4 import BeautifulSoup
-from readability import Document
 
 
-def parse_html(url: str, html: str) -> dict:
-    """HTML → Parsed 레코드. 게시판 URL이면 parse_board() 결과를 포함."""
+def parse_html(url: str, html: str) -> dict | None:
+    """HTML → Parsed 레코드. 텍스트가 없으면 None 반환."""
     fetched_at = datetime.now().isoformat(timespec="seconds")
 
     soup = BeautifulSoup(html, "lxml")
@@ -15,7 +15,9 @@ def parse_html(url: str, html: str) -> dict:
 
     # 게시판 단일 게시글 페이지
     if re.search(r"/_prog/_board/.*mode=V", url):
-        board = _parse_board_post(soup, url)
+        board = _parse_board_post(soup, html, url)
+        if board is None:
+            return None
         return {
             "url": url,
             "title": board.get("title") or title,
@@ -28,13 +30,9 @@ def parse_html(url: str, html: str) -> dict:
         }
 
     # 일반 페이지
-    try:
-        doc = Document(html)
-        content_html = doc.summary()
-        content_soup = BeautifulSoup(content_html, "lxml")
-        text = _clean_text(content_soup.get_text(separator="\n"))
-    except Exception:
-        text = _clean_text(soup.get_text(separator="\n"))
+    text = trafilatura.extract(html, favor_precision=True)
+    if not text or len(text.strip()) < 50:
+        return None
 
     tables = _extract_tables(soup)
     attachments = _extract_attachments(soup, url)
@@ -62,26 +60,27 @@ def parse_board_list(url: str, html: str) -> list[str]:
     return list(dict.fromkeys(links))
 
 
-def _parse_board_post(soup: BeautifulSoup, base_url: str) -> dict:
+def _parse_board_post(soup: BeautifulSoup, html: str, base_url: str) -> dict | None:
     title = _get_title(soup)
     date = ""
 
-    # 날짜 패턴 추출
     date_tag = soup.find(string=re.compile(r"\d{4}[-./]\d{2}[-./]\d{2}"))
     if date_tag:
         m = re.search(r"\d{4}[-./]\d{2}[-./]\d{2}", str(date_tag))
         if m:
             date = m.group()
 
-    # 본문 영역 추정
-    body_candidates = soup.select(".board_view, .view_content, #content, .content, article, .post-content")
-    if body_candidates:
-        content_el = body_candidates[0]
-    else:
-        content_el = soup.body or soup
+    # trafilatura 우선, CSS 셀렉터 fallback (soup.body는 사용 안 함)
+    text = trafilatura.extract(html, favor_precision=True)
+    if not text:
+        body_candidates = soup.select(".board_view, .view_content, #content, .content, article, .post-content")
+        if body_candidates:
+            text = _clean_text(body_candidates[0].get_text(separator="\n"))
 
-    text = _clean_text(content_el.get_text(separator="\n"))
-    tables = _extract_tables(BeautifulSoup(str(content_el), "lxml"))
+    if not text or len(text.strip()) < 50:
+        return None
+
+    tables = _extract_tables(soup)
     attachments = _extract_attachments(soup, base_url)
 
     return {"title": title, "text": text, "tables": tables, "attachments": attachments, "date": date}

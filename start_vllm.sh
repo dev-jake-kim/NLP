@@ -15,7 +15,11 @@ export PATH=$VLLM_ENV/bin:$PATH
 
 trap 'echo "[$(date "+%Y-%m-%d %H:%M:%S")] vllm 서버 종료됨" | tee -a "$LOG"' EXIT
 
-$VLLM_ENV/bin/vllm serve LGAI-EXAONE/EXAONE-Deep-32B \
+ENV_FILE="$(dirname "$0")/.env"
+[ -f "$ENV_FILE" ] && set -a && source "$ENV_FILE" && set +a
+MODEL=${VLLM_MODEL:-"LGAI-EXAONE/EXAONE-Deep-32B"}
+
+$VLLM_ENV/bin/vllm serve "$MODEL" \
   --host 0.0.0.0 \
   --port 8000 \
   --dtype bfloat16 \

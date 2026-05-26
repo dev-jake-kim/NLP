@@ -3,7 +3,9 @@
 충남대 QA 데이터 수집 파이프라인
 
 사용법:
-  python pipeline.py crawl [--start-url URL] [--max-pages N] [--login]
+  python pipeline.py crawl                          # CRAWL_TARGETS 전체 순차 실행
+  python pipeline.py crawl --target <name>          # 특정 타겟만
+  python pipeline.py crawl --target <name> --max-pages N  # 페이지 수 override
   python pipeline.py crawl --add-url <url> [<url> ...]
   python pipeline.py crawl --add-pdf <file> [<file> ...]
   python pipeline.py parse
@@ -20,6 +22,12 @@ import sys
 from collections import deque
 from pathlib import Path
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).parent / ".env")
+except ImportError:
+    pass
+
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
@@ -28,12 +36,11 @@ from crawler.fetcher import Fetcher
 from crawler.parser import parse_html, parse_board_list
 from crawler.pdf_handler import process_local_pdf, process_downloaded_pdf
 from crawler.store import Store
+from crawler.targets import CRAWL_TARGETS, DEFAULT_MAX_PAGES
 
 console = Console()
 
 DATA_DIR = Path(__file__).parent / "data"
-DEFAULT_START_URL = "https://plus.cnu.ac.kr/html/kr/"
-DEFAULT_MAX_PAGES = 500
 
 
 # ──────────────────────────────────────────────
@@ -66,18 +73,45 @@ def cmd_crawl(args):
         _print_crawl_summary(store)
         return
 
-    # BFS 사이트 크롤링
-    start_url = args.start_url or DEFAULT_START_URL
-    max_pages = args.max_pages or DEFAULT_MAX_PAGES
-    fetcher = Fetcher(start_url, session=session)
-    _crawl_bfs(start_url, max_pages, fetcher, store)
+    # CRAWL_TARGETS 기반 BFS
+    targets = CRAWL_TARGETS
+    if args.target:
+        targets = [t for t in CRAWL_TARGETS if t["name"] == args.target]
+        if not targets:
+            names = ", ".join(t["name"] for t in CRAWL_TARGETS)
+            console.print(f"[red]타겟 '{args.target}' 없음. 사용 가능: {names}[/red]")
+            return
+
+    all_prefixes = {t["url"] for t in CRAWL_TARGETS}
+
+    for entry in targets:
+        max_p = args.max_pages if args.max_pages != DEFAULT_MAX_PAGES else (
+            entry["max_pages"] if entry["max_pages"] != -1 else DEFAULT_MAX_PAGES
+        )
+        blocked = all_prefixes - {entry["url"]}
+        console.print(f"\n[bold]▶ {entry['name']}[/bold]  {entry['url']}  (최대 {max_p}페이지)")
+        fetcher = Fetcher(entry["url"], session=session)
+        _crawl_bfs(entry["url"], max_p, fetcher, store, blocked_prefixes=blocked)
+
     _print_crawl_summary(store)
 
 
-def _crawl_bfs(start_url: str, max_pages: int, fetcher: Fetcher, store: Store):
+def _crawl_bfs(
+    start_url: str,
+    max_pages: int,
+    fetcher: Fetcher,
+    store: Store,
+    blocked_prefixes: frozenset[str] = frozenset(),
+):
     queue = deque([start_url])
-    visited = set()
+    visited: set[str] = set()
     count = 0
+
+    def _allowed_links(url: str, html: str) -> list[str]:
+        return [
+            link for link in fetcher.get_links(url, html)
+            if not any(link.startswith(p) for p in blocked_prefixes)
+        ]
 
     with console.status("[bold green]크롤링 중...") as status:
         while queue and count < max_pages:
@@ -89,10 +123,9 @@ def _crawl_bfs(start_url: str, max_pages: int, fetcher: Fetcher, store: Store):
             cached_html = DATA_DIR / "raw" / f"{store.url_hash(url)}.html"
 
             if store.is_seen(url):
-                # 캐시된 HTML이 있으면 링크는 계속 추출 (큐 이어가기)
                 if cached_html.exists():
                     html = cached_html.read_text(encoding="utf-8", errors="ignore")
-                    for link in fetcher.get_links(url, html):
+                    for link in _allowed_links(url, html):
                         if link not in visited:
                             queue.append(link)
                 continue
@@ -103,7 +136,7 @@ def _crawl_bfs(start_url: str, max_pages: int, fetcher: Fetcher, store: Store):
                 count += 1
                 if cached_html.exists():
                     html = cached_html.read_text(encoding="utf-8", errors="ignore")
-                    for link in fetcher.get_links(url, html):
+                    for link in _allowed_links(url, html):
                         if link not in visited:
                             queue.append(link)
 
@@ -256,6 +289,9 @@ def cmd_parse(args):
                     continue
 
                 rec = parse_html(url, html)
+                if rec is None:
+                    done += 1
+                    continue
                 kind = "boards" if rec["source_type"] == "board" else "pages"
                 store.append_parsed(rec, kind)
 
@@ -318,8 +354,8 @@ def _print_parse_summary(store: Store):
 # Stage 3: Enrich
 # ──────────────────────────────────────────────
 
-DEFAULT_OLLAMA_MODEL = "exaone-deep:32b"
-DEFAULT_VLLM_MODEL = "LGAI-EXAONE/EXAONE-Deep-32B"
+DEFAULT_OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "exaone-deep:32b")
+DEFAULT_VLLM_MODEL = os.environ.get("VLLM_MODEL", "LGAI-EXAONE/EXAONE-Deep-32B")
 DEFAULT_VLLM_URL = "http://localhost:8000"
 
 # 서버별 동시 요청 수 (서버의 OLLAMA_NUM_PARALLEL 값에 맞춰 설정)
@@ -556,8 +592,8 @@ def main():
 
     # crawl
     p_crawl = sub.add_parser("crawl", help="Stage 1: 크롤링 (raw/ 저장)")
-    p_crawl.add_argument("--start-url", help=f"시작 URL (기본: {DEFAULT_START_URL})")
-    p_crawl.add_argument("--max-pages", type=int, default=DEFAULT_MAX_PAGES, help="최대 수집 페이지 수")
+    p_crawl.add_argument("--target", help="특정 타겟만 실행 (CRAWL_TARGETS의 name)")
+    p_crawl.add_argument("--max-pages", type=int, default=DEFAULT_MAX_PAGES, help="페이지 수 override (미지정 시 타겟별 설정 사용)")
     p_crawl.add_argument("--login", action="store_true", help="포털 로그인 후 크롤링")
     p_crawl.add_argument("--username", help="학번 (또는 환경변수 CNU_ID)")
     p_crawl.add_argument("--password", help="비밀번호 (또는 환경변수 CNU_PW)")
