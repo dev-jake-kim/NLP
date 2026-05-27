@@ -356,7 +356,7 @@ def _print_parse_summary(store: Store):
 
 DEFAULT_OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "exaone-deep:32b")
 DEFAULT_VLLM_MODEL = os.environ.get("VLLM_MODEL", "LGAI-EXAONE/EXAONE-Deep-32B")
-DEFAULT_VLLM_URL = "http://localhost:8000"
+DEFAULT_VLLM_URL = f"http://localhost:{os.environ.get('VLLM_PORT', '8000')}"
 
 # 서버별 동시 요청 수 (서버의 OLLAMA_NUM_PARALLEL 값에 맞춰 설정)
 # 서버 추가/제거 시 이 dict만 수정하면 됩니다.

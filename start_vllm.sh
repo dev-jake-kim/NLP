@@ -21,7 +21,7 @@ MODEL=${VLLM_MODEL:-"LGAI-EXAONE/EXAONE-Deep-32B"}
 
 $VLLM_ENV/bin/vllm serve "$MODEL" \
   --host 0.0.0.0 \
-  --port 8000 \
+  --port "${VLLM_PORT:-8000}" \
   --dtype bfloat16 \
   --max-model-len 8192 \
   --gpu-memory-utilization 0.85 \
