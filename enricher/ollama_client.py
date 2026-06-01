@@ -43,6 +43,7 @@ class VllmClient:
             "response_format": {"type": "json_object"},
             "max_tokens": 2048,
             "temperature": 0.1,
+            "chat_template_kwargs": {"enable_thinking": False},
         }
         last_exc: Exception = RuntimeError("unreachable")
         for _ in range(3):
@@ -53,6 +54,9 @@ class VllmClient:
             )
             resp.raise_for_status()
             raw = resp.json()["choices"][0]["message"]["content"]
+            if raw is None:
+                last_exc = ValueError("LLM returned null content (thinking mode leak)")
+                continue
             try:
                 return json.loads(raw)
             except json.JSONDecodeError as e:

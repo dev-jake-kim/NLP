@@ -13,8 +13,14 @@ from pathlib import Path
 
 import requests
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).parent.parent / ".env")
+except ImportError:
+    pass
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from enricher.ollama_client import OllamaClient
+from enricher.ollama_client import VllmClient
 
 _JUDGE_PROMPT = """\
 당신은 충남대학교 학생 QA 시스템 평가 전문가입니다.
@@ -37,29 +43,29 @@ JSON으로만 응답: {{"score": 1~5, "reason": "한 줄 이유"}}"""
 
 
 def _call_rag(base_url: str, question: str, top_k: int, timeout: int) -> dict:
-    resp = requests.get(
+    resp = requests.post(
         f"{base_url}/chat",
-        params={"query": question, "topk": top_k},
+        json={"question": question, "top_k": top_k},
         timeout=timeout,
     )
     resp.raise_for_status()
     return resp.json()
 
 
-def _load_done_ids(path: Path) -> set[str]:
+def _load_done_questions(path: Path) -> set[str]:
     if not path.exists():
         return set()
     done: set[str] = set()
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
-            done.add(json.loads(line)["id"])
+            done.add(json.loads(line)["question"])
     return done
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--ollama-url", default="http://localhost:11434", help="Ollama 서버 주소")
-    parser.add_argument("--judge-model", default="exaone-deep:32b", help="judge LLM 모델명")
+    parser.add_argument("--vllm-url", default="http://localhost:8000", help="vllm 서버 주소")
+    parser.add_argument("--judge-model", default="LGAI-EXAONE/EXAONE-4.5-33B", help="judge LLM 모델명")
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--limit", type=int, default=None)
     args = parser.parse_args()
@@ -75,20 +81,20 @@ def main():
     if not rag_url:
         raise RuntimeError("RAG_URL 환경변수를 설정하세요. 예: export RAG_URL=http://서버주소:9000")
 
-    judge = OllamaClient(base_url=args.ollama_url, model=args.judge_model)
+    judge = VllmClient(base_url=args.vllm_url, model=args.judge_model)
     if not judge.is_available():
-        raise RuntimeError(f"Ollama 서버에 연결할 수 없습니다: {args.ollama_url}")
+        raise RuntimeError(f"vllm 서버에 연결할 수 없습니다: {args.vllm_url}")
 
     questions = [
         json.loads(l) for l in evaluated_path.read_text(encoding="utf-8").splitlines()
         if l.strip() and json.loads(l).get("is_valid") is True
     ]
-    done_ids = _load_done_ids(out_path)
-    work = [q for q in questions if q["id"] not in done_ids]
+    done_questions = _load_done_questions(out_path)
+    work = [q for q in questions if q["question"] not in done_questions]
     if args.limit:
         work = work[:args.limit]
 
-    print(f"처리 대상: {len(work)}개 질문 (건너뜀: {len(done_ids)}개)")
+    print(f"처리 대상: {len(work)}개 질문 (건너뜀: {len(done_questions)}개)")
 
     success = 0
     failed = 0
@@ -99,18 +105,15 @@ def main():
             try:
                 rag_result = _call_rag(rag_url, q["question"], args.top_k, timeout=60)
                 answer = rag_result.get("answer", "")
-                sources = rag_result.get("sources", [])
 
                 prompt = _JUDGE_PROMPT.format(question=q["question"], answer=answer)
                 judge_result = judge.generate_json(prompt)
 
                 row = {
-                    **q,
+                    "question": q["question"],
                     "answer": answer,
-                    "sources": sources,
                     "score": judge_result.get("score"),
-                    "score_reason": judge_result.get("reason", ""),
-                    "scored_at": datetime.now().isoformat(timespec="seconds"),
+                    "reason": judge_result.get("reason", ""),
                 }
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
                 f.flush()

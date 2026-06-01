@@ -17,13 +17,14 @@ trap 'echo "[$(date "+%Y-%m-%d %H:%M:%S")] vllm 서버 종료됨" | tee -a "$LOG
 
 ENV_FILE="$(dirname "$0")/.env"
 [ -f "$ENV_FILE" ] && set -a && source "$ENV_FILE" && set +a
-MODEL=${VLLM_MODEL:-"LGAI-EXAONE/EXAONE-Deep-32B"}
+MODEL=${VLLM_MODEL:-"LGAI-EXAONE/EXAONE-4.5-33B"}
 
 $VLLM_ENV/bin/vllm serve "$MODEL" \
   --host 0.0.0.0 \
   --port "${VLLM_PORT:-8000}" \
   --dtype bfloat16 \
   --max-model-len 8192 \
-  --gpu-memory-utilization 0.85 \
+  --gpu-memory-utilization 0.83 \
   --trust-remote-code \
+  --reasoning-parser qwen3 \
   2>&1 | tee "$LOG"
