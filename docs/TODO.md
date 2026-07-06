@@ -1,63 +1,58 @@
 # TODO
 
-## Stage 3 청킹 방법 개선
+## [ ] train.json 생성 (`eval/generate_train_data.py`)
 
-### 현재 구현 (`enricher/chunker.py`)
+과제 Task 1 분류기 학습 데이터 생성 스크립트.
 
-**전략:** 단락 단위 분할 (`\n\n` 기준)
-- PDF (`pdf_local` / `pdf_web`): `pdf_handler.py`가 페이지별로 `\n\n`을 삽입하므로 사실상 페이지 단위로 분할됨
-- 웹페이지 / 게시글 (`page` / `board`): 단락 단위로 분할
+### 카테고리
+| label | 이름 | 설명 |
+|---|---|---|
+| 0 | 졸업요건 | 졸업학점, 전공/교양 이수 요건 |
+| 1 | 학교 공지사항 | 학교·학과 공지, 행사 안내 |
+| 2 | 학사일정 | 수강신청·정정 기간, 시험 일정 |
+| 3 | 식단 안내 | 교내 식당 메뉴, 식단표 |
+| 4 | 통학/셔틀 버스 | 버스 시간표, 정류장, 운행 여부 |
 
-**파라미터:**
-- `max_chars = 1500` — 초과 시 강제 분할
-- `min_chars = 200` — 미만이면 다음 조각과 합침
+### 페르소나 즉석 생성 (personas.jsonl 미사용)
+- 필드: 학년, 전공(78개 학과), 거주, 경제상황, 특이사항
+- 특이사항 풀: ~51개, 가중치 `없음=20%` / 나머지 각 `1.6%`
+  - 장학 관련: 저소득층, 기초생활수급자, 차상위계층, 국가보훈대상자 후손, 독립유공자 후손, 5·18유공자 후손, 다자녀가정, 한부모가정, 조손가정, 장애인본인, 장애인부모자녀, 농어촌출신, 지역인재전형, 외국인유학생, 재외국민자녀, 다문화가정자녀, 성적우수장학, 근로장학생, 봉사장학, 국가장학금, 기업후원장학금, 대학원진학예정
+  - 생활: 기숙사입사예정, 교환학생준비/다녀옴, 취업준비, 공무원준비, 창업동아리, 학생회임원, 대학원진학준비, 인턴십병행, 논문작성중, 자격증준비, 어학연수후복학, 사회적배려대상자, 야간수업, 계절학기, 교류학점이수, 온라인강의, 학점은행제, 전과준비, 수강취소후재신청
+  - 학사: 없음, 복수전공준비, 부전공이수, 졸업예정, 휴학후복학, 군전역후복학, 편입첫학기, 조기졸업, 학사경고위기, 유급경험, 재수강중
 
-**한계:**
-- 문장 중간에 잘릴 수 있음 (max_chars 강제 분할 시)
-- 단락 경계가 항상 의미 단위와 일치하지 않음
+### 프롬프트 구조
+- few-shot 예시(homework.md 발췌) 고정 삽입
+- 질문 생성 후 → LLM 검증 (카테고리명으로 응답)
+- 일치하면 저장, 불일치하면 폐기
 
----
-
-### TODO: 재귀 분할(Recursive Splitting)로 교체
-
-분할 우선순위를 두어 의미 단위를 최대한 보존한다.
-
+### 검증 프롬프트 응답 형식
+```json
+{"category": "졸업요건"}  // 카테고리명으로 반환 (숫자 아님)
 ```
-1순위: 단락 구분자 (\n\n)
-2순위: 문장 구분자 (。 ? ! \n)
-3순위: 고정 크기 (max_chars)
+카테고리명 → label 매핑: `{"졸업요건":0, "학교 공지사항":1, "학사일정":2, "식단 안내":3, "통학/셔틀 버스":4}`
+
+### 실행 흐름
 ```
+while 부족한 카테고리 있음:
+    label = 부족한 카테고리 중 랜덤
+    persona = 랜덤 생성
+    question = LLM 생성 (temperature=0.7)
+    validated = LLM 검증
+    if validated == label → 저장
+```
+- `ThreadPoolExecutor(max_workers=8)`
+- `--target N` (기본 200, 총 1,000개)
+- Resume: data/train.json 현재 카테고리별 카운트 확인
 
-각 단계에서 max_chars 이하로 분할되면 다음 단계로 내려가지 않는다.
-LangChain `RecursiveCharacterTextSplitter` 참고.
+### 출력
+- `data/train.json` — `[{"question": "...", "label": 0~4}]`
 
----
-
-## QA Pair 전용 생성 단계 추가
-
-### 현재 상태
-
-enrich 단계에서 qa_pairs를 함께 생성하다 보니 개수가 너무 적게 나옴.
-현재 enrich 출력에서 qa_pairs 필드를 제거함.
-
-### TODO: 별도 LLM 단계로 QA Pair 대량 생성
-
-enriched.jsonl 완성 후 별도 단계(Stage 3.5 또는 Stage 4 전처리)로 분리한다.
-- 입력: enriched.jsonl의 clean_text + key_facts
-- 목적: 청크당 다수의 QA 쌍 생성 (학생 구어체 질문 포함)
-- 출력: qa_pairs.jsonl (RAG 인덱싱 + 파인튜닝 SFT 데이터로 활용)
-
----
-
-## Stage 3 무의미 청크 필터링
-
-### 현재 상태
-
-필터 로직(`filter_prompt_b`) 제거됨 — 모든 청크를 그대로 enriched.jsonl에 기록.
-
-### TODO: 별도 LLM으로 후처리 필터링
-
-Stage 3 완료 후 별도 단계(Stage 3.5 또는 Stage 4 전처리)로 분리한다.
-- 빠른 소형 모델(예: 3B~7B)로 `has_content` 판단
-- enriched.jsonl에서 무의미 레코드를 제거하거나 `filtered.jsonl`로 분리
-- 테스트 결과(`filter_prompt_test_results.md`) 참고 — Candidate B(이유 포함 이진 판단)가 정확도 80%로 최고
+### 검증 명령
+```bash
+python eval/generate_train_data.py --target 5
+python -c "
+import json; from collections import Counter
+data = json.load(open('data/train.json'))
+print(len(data), 'total'); print(Counter(r['label'] for r in data))
+"
+```
